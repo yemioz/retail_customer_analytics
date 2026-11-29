@@ -14,7 +14,7 @@ The project started as a retail business-intelligence analysis and grew into a d
 
 The workflow begins with raw monthly CSV files, cleans transaction identifiers in Python, loads the data into PostgreSQL, and builds analytical views with SQL. The Bayesian notebook then uses the SQL-generated modeling dataset to quantify the uncertainty around promotion-related differences.
 
-This is an observational analysis. Promotion assignment was not randomized, so the Bayesian results describe **associations**, not causal promotional lift.
+This is an observational analysis. Promotion assignment was not randomized, so the Bayesian results describe associations, not causal promotional lift.
 
 ## Power BI Dashboard
 
@@ -45,7 +45,7 @@ The notebook also showed why model checking matters:
 
 - A Lognormal model produced a heavier upper tail than the observed transaction-value distribution.
 - The Gamma likelihood provided a better posterior predictive fit for `original_amount`.
-- A standard Poisson generated impossible basket sizes, so the final count model was truncated to the observed support of 1–9 items.
+- A standard Poisson generated impossible basket sizes, so the final count model was truncated to the observed 1–9 items.
 - A dispersion-flexible Generalized Poisson sensitivity model did not materially improve fit; its dispersion parameter concentrated near zero, supporting the simpler truncated Poisson.
 
 See the full analysis in [`notebooks/customer_behavior.ipynb`](notebooks/customer_behavior.ipynb).
@@ -58,7 +58,7 @@ The part I found most useful was the model-selection process: several models pro
 - Cleaned monthly transaction files in Python and bulk-loaded them into PostgreSQL using `COPY FROM STDIN`.
 - Developed reusable SQL views for customer behavior, product/category performance, discount usage, and cohort retention.
 - Built a transaction-level modeling dataset in SQL for promotion analysis.
-- Used Bayesian regression in PyMC to test whether promoted transactions differ in **pre-discount spending** or **basket size**.
+- Used Bayesian regression in PyMC to test whether promoted transactions differ in pre-discount spending or basket size.
 - Compared competing likelihoods with prior predictive checks, posterior diagnostics, and posterior predictive checks instead of selecting a model from fit statistics alone.
 - Kept rejected count-model experiments in the repository to show the model-selection process rather than hiding unsuccessful approaches.
 

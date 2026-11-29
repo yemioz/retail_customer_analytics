@@ -21,6 +21,8 @@ Notes:
 
 SELECT
     COUNT(*) AS total_transactions,
+	COUNT(DISTINCT user_id) as members,
+	COUNT(DISTINCT store_id) as stores, 
     MIN(created_at) AS first_transaction,
     MAX(created_at) AS last_transaction,
     ROUND(AVG(original_amount), 2) AS avg_original_amount,
@@ -28,7 +30,6 @@ SELECT
     MIN(final_amount) AS min_final_amount,
     MAX(final_amount) AS max_final_amount
 FROM transactions;
-
 
 -- 2. DATA QUALITY
 
@@ -86,6 +87,50 @@ SELECT
     ) AS negative_final_amount
 FROM transactions;
 
+-- Repeat member purchasing and time to second purchase
+
+WITH ranked_purchases AS (
+	SELECT
+		user_id,
+		created_at,
+		ROW_NUMBER() OVER (
+			PARTITION BY user_id
+			ORDER BY created_at, transaction_id
+		) AS purchase_number
+	FROM transactions
+	WHERE user_id IS NOT NULL
+),
+customer_purchases AS (
+	SELECT user_id, 
+		MIN(created_at) FILTER (
+			WHERE purchase_number = 1
+		) AS first_purchase,
+		MIN(created_at) FILTER (
+			WHERE purchase_number = 2
+		) AS second_purchase
+	FROM ranked_purchases
+	GROUP BY user_id
+)
+SELECT
+	COUNT(*) AS purchasing_members,
+	COUNT(second_purchase) AS repeat_customers,
+	ROUND(
+		COUNT(second_purchase)::NUMERIC / NULLIF(COUNT(*), 0) * 100, 2
+		) AS repeat_purchase_rate,
+	ROUND(
+		AVG(
+			EXTRACT(EPOCH FROM (
+				second_purchase - first_purchase
+			)) / 86400
+		), 2
+	) AS avg_days_to_second_purchase,
+	PERCENTILE_CONT(0.5) WITHIN GROUP (
+		ORDER BY EXTRACT(EPOCH FROM (
+			second_purchase - first_purchase
+		)) / 86400
+	) AS median_days_to_second_purchase
+FROM customer_purchases
+
 -- Check financial consistency
 
 SELECT
@@ -96,7 +141,6 @@ WHERE ABS(
     - COALESCE(discount_applied, 0)
     - final_amount
 ) > 0.01;
-
 
 -- 3. CUSTOMER COMPOSITION
 
@@ -139,6 +183,14 @@ FROM transactions
 GROUP BY
     promotion_status;
 
+-- promotion exposure relative to gross revenue
+
+SELECT
+	ROUND(
+		SUM(discount_applied) / NULLIF(SUM(original_amount), 0) * 100,
+		4 
+	) AS discount_percent_of_gross_revenue
+FROM transactions
 
 -- Promotion usage within member / guest groups
 
