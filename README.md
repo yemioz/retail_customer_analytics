@@ -11,10 +11,19 @@ The project started as a retail business-intelligence analysis and grew into a d
 - How does customer retention change across acquisition cohorts?
 - Are promotions associated with customers spending more before the discount is applied?
 - Are promoted transactions associated with larger baskets?
+- Are there customer segments that are more or less responsive to promotions?
 
-The workflow begins with raw monthly CSV files, cleans transaction identifiers in Python, loads the data into PostgreSQL, and builds analytical views with SQL. The Bayesian notebook then uses the SQL-generated modeling dataset to quantify the uncertainty around promotion-related differences.
+The workflow begins with raw monthly CSV files, cleans transaction identifiers in Python, loads the data into PostgreSQL, and builds analytical views with SQL. The Bayesian notebooks then use SQL-generated modeling data to quantify uncertainty around promotion-related differences, first across transactions overall and then across customer segments.
 
 This is an observational analysis. Promotion assignment was not randomized, so the Bayesian results describe associations, not causal promotional lift.
+
+## Business Recommendations
+
+- Avoid allocating promotional budgets based solely on historical purchase frequency.
+- Test promotional offers with single-purchase customers through a controlled experiment to determine whether discounts encourage additional spending or purchases.
+- Evaluate historical spending and previous promotion usage as alternative ways to segment customers.
+- Review discounts offered to frequent customers to determine whether they generate purchases that would not otherwise have occurred.
+- Evaluate promotional performance using incremental revenue, profit margins, and repeat purchases rather than redemption rates alone.
 
 ## Power BI Dashboard
 
@@ -39,7 +48,7 @@ The descriptive analysis showed very little separation between promoted and non-
 | Pre-discount transaction value | Gamma regression with log link | -0.21% | [-2.03%, 1.53%] |
 | Basket size | Zero- and upper-truncated Poisson | -0.27% | [-2.36%, 1.66%] |
 
-For both outcomes, the credible interval includes zero and the posterior places essentially no probability on a difference of 5% or more. In this dataset, promotion use is **not associated with a practically meaningful change in pre-discount purchasing behavior**.
+For both outcomes, the credible interval includes zero and the posterior places essentially no probability on a difference of 5% or more. The pooled results provide little evidence of a practically meaningful change in pre-discount purchasing behavior associated with promotion use.
 
 The notebook also showed why model checking matters:
 
@@ -52,6 +61,28 @@ See the full analysis in [`notebooks/customer_behavior.ipynb`](notebooks/custome
 
 The part I found most useful was the model-selection process: several models produced similar treatment estimates, but their posterior predictive behavior was not equally believable. Keeping that distinction visible made the final conclusion more defensible and made the project a better representation of how I approach analytical work.
 
+### Promotional responsiveness by purchase frequency
+
+The pooled analysis raised another question: even if promotions are not associated with much of a change overall, are there customer segments that respond differently?
+
+I fitted a hierarchical Gamma model to 49,569 transactions from 25,000 randomly sampled returning members, including 636 promoted transactions. Customers were grouped by their historical purchase frequency.
+
+| Segment | Posterior probability of positive spending difference |
+|---|---:|
+| Single-purchase | 61.83% |
+| Occasional | 46.13% |
+| Frequent | 34.95% |
+
+| Comparison | Posterior mean difference in lift | 89% credible interval | Probability of exceeding 2 percentage points |
+|---|---:|---:|---:|
+| Single vs. occasional | 1.27 pp | [-3.74, 7.36] | 35.18% |
+| Single vs. frequent | 2.40 pp | [-2.84, 10.12] | 44.40% |
+| Occasional vs. frequent | 1.12 pp | [-4.18, 7.55] | 32.70% |
+
+Single-purchase customers showed the strongest signs of positive promotional responsiveness, particularly compared with frequent customers. However, all three credible intervals include zero, and none of the comparisons has a high probability of exceeding the provisional two-percentage-point threshold. The results do not provide enough evidence to justify targeting customers based on purchase frequency alone.
+
+See the segment analysis in [`notebooks/experiments/hierarchical_gamma_frequency.ipynb`](notebooks/experiments/hierarchical_gamma_frequency.ipynb).
+
 ## Highlights
 
 - Built a normalized PostgreSQL data model for customers, transactions, line items, products, stores, payment methods, and vouchers.
@@ -60,6 +91,8 @@ The part I found most useful was the model-selection process: several models pro
 - Built a transaction-level modeling dataset in SQL for promotion analysis.
 - Used Bayesian regression in PyMC to test whether promoted transactions differ in pre-discount spending or basket size.
 - Compared competing likelihoods with prior predictive checks, posterior diagnostics, and posterior predictive checks instead of selecting a model from fit statistics alone.
+- Extended the pooled promotion analysis with a non-centered hierarchical Gamma model, using member-specific intercepts and partially pooled segment-specific promotion coefficients.
+- Evaluated segment differences using posterior contrasts, practical significance thresholds, and conditional posterior predictive checks.
 - Kept rejected count-model experiments in the repository to show the model-selection process rather than hiding unsuccessful approaches.
 
 ## Data and SQL Design
@@ -177,6 +210,36 @@ This avoids reporting the latent rate ratio as though it were automatically the 
 
 Rejected or superseded alternatives are documented in [`notebooks/experiments/`](notebooks/experiments/).
 
+### Hierarchical promotion analysis
+
+The pooled models estimate an overall promotion-group difference. To explore whether this difference varies across customers, I used historical purchases from July 2023 through December 2024 to define customer segments and transactions from January through June 2025 to estimate segment-level spending associations.
+
+Purchase frequency was grouped into single-purchase (1 transaction), occasional (2–4 transactions), and frequent (5 or more transactions). Members were sampled rather than individual transactions so that all modeling-period transactions from each selected member were retained.
+
+For transaction $i$ belonging to member $j$ in segment $g(j)$, the model is
+
+$$
+Y_{ij} \sim \text{Gamma}\left(k,\frac{k}{\mu_{ij}}\right),
+\qquad
+\log(\mu_{ij})=\alpha_j+\beta_{g(j)}T_{ij}.
+$$
+
+Here the Gamma distribution uses shape and rate. Member intercepts and segment promotion coefficients are partially pooled through the following non-centered parameterization:
+
+$$
+\alpha_j=a_{g(j)}+\sigma_\alpha z_j,
+\qquad
+\beta_g=\mu_\beta+\sigma_\beta u_g,
+$$
+
+where $z_j$ and $u_g$ have standard normal priors. The segment-level percentage difference is calculated as $100(e^{\beta_g}-1)$ for each posterior draw. Comparing corresponding draws allows uncertainty in the differences between segments to be evaluated directly.
+
+The model produced 4,000 posterior draws across four chains with zero divergences and all R-hat statistics below 1.01.
+
+Posterior predictive mean spending was 33.37 compared with an observed mean of 33.34, a relative error of 0.08%. All six segment-promotion group means fell within their respective 89% posterior predictive intervals, with a maximum mean error of 2.18%.
+
+The Gamma likelihood did not reproduce the full spending distribution as well. Standard deviation was overestimated by 8.15%, and the predicted 99th and 99.9th percentiles exceeded observed values by 21.41% and 42.38%, respectively. The model is more useful for exploratory analysis of expected spending than for predicting extreme transaction amounts.
+
 ## Project Workflow
 
 ```text
@@ -206,11 +269,23 @@ sql/modeling/promo_analysis_dataset.sql
         v
 Bayesian customer behavior analysis
 notebooks/customer_behavior.ipynb
+        |
+        v
+Historical member features + modeling-period transactions
+        |
+        v
+Customer segmentation + hierarchical Gamma modeling
+src/models/customer_segments.py
+src/models/hierarchical_gamma.py
+        |
+        v
+Posterior analysis and predictive checks
+notebooks/experiments/hierarchical_gamma_frequency.ipynb
 ```
 
-Large source and generated CSV files are intentionally not included in the repository. The analysis expects local raw/processed data directories when the pipeline is run.
+Large source files, generated modeling datasets, and posterior NetCDF files are intentionally not included in the repository. The analysis expects local raw/processed data directories when the pipeline is run.
 
-## 📁 Repository Structure
+## Repository Structure
 
 ```text
 retail_customer_analytics/
@@ -228,11 +303,13 @@ retail_customer_analytics/
 │   │   └── payment_methods/
 │   └── processed/
 │       ├── transactions_clean/
-│       └── promo_analysis_dataset.csv
+│       ├── promo_analysis_dataset.csv
+│       └── member_promotion_modeling.parquet
 ├── notebooks/
 │   ├── customer_behavior.ipynb
 │   └── experiments/
 │       ├── README.md
+│       ├── hierarchical_gamma_frequency.ipynb
 │       ├── standard_poisson_basket_size.ipynb
 │       └── zero_upper_truncated_generalized_poisson.ipynb
 ├── sql/
@@ -243,20 +320,26 @@ retail_customer_analytics/
 │   │   └── member_vs_nonmember_summary/
 │   └── modeling/
 │       └── promo_analysis_dataset.sql
+├── outputs/
+│   └── models/
 └── src/
     ├── preprocess_transactions.py
-    └── load_postgres.ipynb
+    ├── load_postgres.ipynb
+    └── models/
+        ├── customer_segments.py
+        └── hierarchical_gamma.py
 ```
 
 ## Usage
 
-The main analysis is designed to be read as a portfolio notebook:
+The analyses are designed to be read as portfolio notebooks:
 
 1. Review the database design in [`sql/schema.sql`](sql/schema.sql).
 2. Review the exploratory and validation queries in [`sql/eda.sql`](sql/eda.sql).
 3. Browse the reusable business views under [`sql/kpi_views/`](sql/kpi_views/).
 4. Open [`notebooks/customer_behavior.ipynb`](notebooks/customer_behavior.ipynb) for the Bayesian promotion analysis.
-5. See [`notebooks/experiments/`](notebooks/experiments/) for count models that were tested and rejected.
+5. Open [`notebooks/experiments/hierarchical_gamma_frequency.ipynb`](notebooks/experiments/hierarchical_gamma_frequency.ipynb) for the customer-segment analysis.
+6. See [`notebooks/experiments/`](notebooks/experiments/) for count models that were tested and rejected.
 
 To rebuild the local pipeline, place the source CSV files in the expected `data/raw/` directories, run the preprocessing step, create the PostgreSQL schema, load the files, and generate the modeling export used by the notebook.
 
@@ -264,14 +347,17 @@ To rebuild the local pipeline, place the source CSV files in the expected `data/
 
 **Database and analytics:** PostgreSQL, SQL  
 **Programming:** Python, pandas, NumPy  
-**Bayesian modeling:** PyMC, ArviZ, ArviZ Plots  
+**Bayesian modeling:** PyMC, ArviZ, ArviZ Plots, xarray  
 **Visualization:** Matplotlib, Seaborn  
 **Database connectivity:** psycopg2
 
-## ⚠️ Limitations
+## Limitations
 
 - The underlying retail data are simulated, so the business findings should not be treated as estimates from a real operating company.
 - Promotion assignment is observational rather than randomized; the promotion models estimate associations, not causal effects.
-- The primary Bayesian models are unadjusted promotion-group comparisons. Loyalty status differs somewhat between promoted and non-promoted transactions, although the descriptive subgroup patterns are very similar.
-- Large raw and processed CSV files are excluded from the repository because of their size.
+- The pooled Bayesian models are unadjusted promotion-group comparisons. Loyalty status differs somewhat between promoted and non-promoted transactions, although the descriptive subgroup patterns are very similar.
+- The hierarchical analysis accounts for repeated member observations, but does not establish causal effects or adjust for all potential confounders.
+- Only 636 transactions in the hierarchical modeling sample involved promotions, limiting the precision of segment-level comparisons.
+- The hierarchical Gamma likelihood overestimates spending variability and upper-tail transaction amounts. Sensitivity to alternative likelihoods and segmentation variables remains to be evaluated.
+- Large raw and processed data files and posterior samples are excluded from the repository because of their size.
 - The final basket-size model captures the overall support and center of the distribution but does not reproduce every individual basket-size frequency exactly.

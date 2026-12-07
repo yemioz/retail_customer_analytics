@@ -6,3 +6,5 @@ __pycache__/
 .env
 ._*
 .DS_Store
+outputs/models/*
+*.nc
